@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { ArrowRight, LoaderCircle, ShieldCheck } from "lucide-react";
+import { API_URL } from "./api";
 import { isAuthUser, type AuthUser } from "./auth";
 import "./AuthPage.css";
 
@@ -7,8 +8,6 @@ type AuthPageProps = {
   onAuthenticated: (user: AuthUser) => void;
   initialError?: string;
 };
-
-const API_URL = "http://localhost:3000";
 
 export default function AuthPage({
   onAuthenticated,

@@ -48,11 +48,13 @@ async function verifyPassword(
 }
 
 function setSessionCookie(reply: FastifyReply, token: string) {
+  const isProduction = process.env.NODE_ENV === "production";
+
   reply.setCookie(COOKIE_NAME, token, {
     path: "/",
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
     maxAge: SESSION_DURATION_MS / 1000,
   });
 }

@@ -77,7 +77,10 @@ app.addHook("onResponse", async (request, reply) => {
 });
 
 app.register(cors, {
-  origin: "http://localhost:5173", // Or specify the allowed origin
+  origin: [
+    "http://localhost:5173",
+    "https://opencomm-nmxx.onrender.com",
+  ],
   credentials: true, // Allow cookies to be sent
   allowedHeaders: ["Content-Type", "Authorization", "X-OpenComm-Project-Id"],
   methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -101,8 +104,8 @@ await app.register(swagger, {
     },
     servers: [
       {
-        url: "http://localhost:3000",
-        description: "Local development server",
+        url: "https://opencomm-nmxx.onrender.com",
+        description: "OpenComm API",
       },
     ],
     tags: [

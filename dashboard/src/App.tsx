@@ -31,7 +31,7 @@ import WebhooksPage from "./WebhooksPage";
 import SettingsPage from "./Setting";
 import AuthPage from "./AuthPage";
 import { isAuthUser, type AuthUser } from "./auth";
-import { apiFetch, setActiveProjectId } from "./api";
+import { API_URL, apiFetch, setActiveProjectId } from "./api";
 
 // =========================================================
 // TYPES
@@ -199,8 +199,6 @@ function extractTemplateParameters(
 // APP
 // =========================================================
 
-const AUTH_API_URL = "http://localhost:3000";
-
 function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
@@ -211,7 +209,7 @@ function App() {
 
     const checkSession = async () => {
       try {
-        const response = await fetch(`${AUTH_API_URL}/v1/auth/me`, {
+        const response = await fetch(`${API_URL}/v1/auth/me`, {
           credentials: "include",
           signal: controller.signal,
         });
@@ -353,9 +351,6 @@ function DashboardApp({
   // =======================================================
   // API KEY
   // =======================================================
-
-  const API_URL =
-    "http://localhost:3000";
 
   const logout = async () => {
     setLoggingOut(true);
