@@ -44,7 +44,7 @@ type TelegramForm = {
 
 const initialEmailForm: EmailForm = {
   enabled: false,
-  emailProvider: "resend",
+  emailProvider: "smtp",
   senderEmail: "",
   senderName: "",
   smtpHost: "",
@@ -90,7 +90,7 @@ export default function SettingsPage() {
       setEmail({
         ...initialEmailForm,
         enabled: emailConfig?.enabled ?? false,
-        emailProvider: emailConfig?.emailProvider ?? "resend",
+        emailProvider: emailConfig?.emailProvider ?? "smtp",
         senderEmail: emailConfig?.senderEmail ?? "",
         senderName: emailConfig?.senderName ?? "",
         smtpHost: emailConfig?.smtpHost ?? "",
