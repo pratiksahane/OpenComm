@@ -1,7 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { MockProvider } from "../providers/mock.js";
-import { EmailProvider } from "../providers/email.js";
+import {
+  createEmailProvider,
+  getEmailConfigurationError,
+} from "../providers/email.js";
 import { TelegramProvider } from "../providers/telegram.js";
 import { authenticateApiKey } from "../middleware/apiKey.js";
 import { dispatchWebhookEvent } from "../services/webhookServices.js";
@@ -139,35 +142,17 @@ export async function messageRoutes(app: FastifyInstance) {
             },
           });
 
-          if (!config?.enabled) {
+          const emailConfigurationError =
+            getEmailConfigurationError(config);
+          if (!config || emailConfigurationError) {
             return reply.status(400).send({
-              error: "Email is not configured for this project. Configure it in Settings.",
+              error:
+                emailConfigurationError ??
+                "Email is not configured for this project. Configure it in Settings.",
             });
           }
 
-          if (
-            !config.senderEmail ||
-            !config.smtpHost ||
-            !config.smtpPort ||
-            !config.smtpUsername ||
-            !config.smtpPasswordEncrypted
-          ) {
-            return reply.status(400).send({
-              error: "Email configuration is incomplete.",
-            });
-          }
-
-          const provider = new EmailProvider({
-            senderEmail: config.senderEmail,
-            senderName: config.senderName,
-            smtpHost: config.smtpHost,
-            smtpPort: config.smtpPort,
-            smtpSecure: config.smtpSecure,
-            smtpUsername: config.smtpUsername,
-            smtpPassword: decryptCredential(
-              config.smtpPasswordEncrypted
-            ),
-          });
+          const provider = createEmailProvider(config);
 
           result = await provider.send({
             recipient: body.recipient,

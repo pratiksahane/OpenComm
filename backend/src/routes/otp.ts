@@ -3,7 +3,11 @@ import type { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { authenticateApiKey } from "../middleware/apiKey.js";
 
-import { EmailProvider } from "../providers/email.js";
+import {
+  createEmailProvider,
+  getEmailConfigurationError,
+  type EmailSender,
+} from "../providers/email.js";
 import { TelegramProvider } from "../providers/telegram.js";
 import { decryptCredential } from "../lib/credentialEncryption.js";
 
@@ -141,32 +145,19 @@ export async function otpRoutes(app: FastifyInstance) {
           },
         });
 
-        let provider: EmailProvider | TelegramProvider;
+        let provider: EmailSender | TelegramProvider;
         if (body.channel === "email") {
-          if (
-            !config?.enabled ||
-            !config.senderEmail ||
-            !config.smtpHost ||
-            !config.smtpPort ||
-            !config.smtpUsername ||
-            !config.smtpPasswordEncrypted
-          ) {
+          const emailConfigurationError =
+            getEmailConfigurationError(config);
+          if (!config || emailConfigurationError) {
             return reply.status(400).send({
-              error: config?.enabled
-                ? "Email configuration is incomplete. Check Settings."
-                : "Email is not configured for this project. Configure it in Settings.",
+              error:
+                emailConfigurationError ??
+                "Email is not configured for this project. Configure it in Settings.",
             });
           }
 
-          provider = new EmailProvider({
-            senderEmail: config.senderEmail,
-            senderName: config.senderName,
-            smtpHost: config.smtpHost,
-            smtpPort: config.smtpPort,
-            smtpSecure: config.smtpSecure,
-            smtpUsername: config.smtpUsername,
-            smtpPassword: decryptCredential(config.smtpPasswordEncrypted),
-          });
+          provider = createEmailProvider(config);
         } else {
           if (!config?.enabled || !config.telegramBotTokenEncrypted) {
             return reply.status(400).send({

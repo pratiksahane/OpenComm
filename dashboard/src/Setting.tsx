@@ -12,6 +12,7 @@ import { apiFetch } from "./api";
 type ProviderConfig = {
   channel: "email" | "telegram";
   enabled: boolean;
+  emailProvider: "smtp" | "resend";
   senderEmail: string | null;
   senderName: string | null;
   smtpHost: string | null;
@@ -19,11 +20,13 @@ type ProviderConfig = {
   smtpSecure: boolean;
   smtpUsername: string | null;
   hasPassword: boolean;
+  hasResendApiKey: boolean;
   hasBotToken: boolean;
 };
 
 type EmailForm = {
   enabled: boolean;
+  emailProvider: "smtp" | "resend";
   senderEmail: string;
   senderName: string;
   smtpHost: string;
@@ -31,6 +34,7 @@ type EmailForm = {
   smtpSecure: boolean;
   smtpUsername: string;
   smtpPassword: string;
+  resendApiKey: string;
 };
 
 type TelegramForm = {
@@ -40,6 +44,7 @@ type TelegramForm = {
 
 const initialEmailForm: EmailForm = {
   enabled: false,
+  emailProvider: "resend",
   senderEmail: "",
   senderName: "",
   smtpHost: "",
@@ -47,6 +52,7 @@ const initialEmailForm: EmailForm = {
   smtpSecure: false,
   smtpUsername: "",
   smtpPassword: "",
+  resendApiKey: "",
 };
 
 export default function SettingsPage() {
@@ -56,6 +62,7 @@ export default function SettingsPage() {
     botToken: "",
   });
   const [hasEmailPassword, setHasEmailPassword] = useState(false);
+  const [hasResendApiKey, setHasResendApiKey] = useState(false);
   const [hasTelegramToken, setHasTelegramToken] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<"email" | "telegram" | null>(null);
@@ -83,6 +90,7 @@ export default function SettingsPage() {
       setEmail({
         ...initialEmailForm,
         enabled: emailConfig?.enabled ?? false,
+        emailProvider: emailConfig?.emailProvider ?? "resend",
         senderEmail: emailConfig?.senderEmail ?? "",
         senderName: emailConfig?.senderName ?? "",
         smtpHost: emailConfig?.smtpHost ?? "",
@@ -90,12 +98,14 @@ export default function SettingsPage() {
         smtpSecure: emailConfig?.smtpSecure ?? false,
         smtpUsername: emailConfig?.smtpUsername ?? "",
         smtpPassword: "",
+        resendApiKey: "",
       });
       setTelegram({
         enabled: telegramConfig?.enabled ?? false,
         botToken: "",
       });
       setHasEmailPassword(emailConfig?.hasPassword ?? false);
+      setHasResendApiKey(emailConfig?.hasResendApiKey ?? false);
       setHasTelegramToken(telegramConfig?.hasBotToken ?? false);
     } catch (loadError) {
       setError(
@@ -151,10 +161,16 @@ export default function SettingsPage() {
       }
 
       if (channel === "email") {
-        setEmail((current) => ({ ...current, smtpPassword: "" }));
-        setHasEmailPassword(
-          email.smtpPassword.length > 0 || hasEmailPassword
-        );
+        setEmail((current) => ({
+          ...current,
+          smtpPassword: "",
+          resendApiKey: "",
+        }));
+        if (email.emailProvider === "smtp") {
+          setHasEmailPassword(email.smtpPassword.length > 0 || hasEmailPassword);
+        } else {
+          setHasResendApiKey(email.resendApiKey.trim().length > 0 || hasResendApiKey);
+        }
       } else {
         setTelegram((current) => ({ ...current, botToken: "" }));
         setHasTelegramToken(telegram.botToken.length > 0 || hasTelegramToken);
@@ -196,8 +212,8 @@ export default function SettingsPage() {
       <div className="settings-security-note">
         <ShieldCheck size={19} />
         <p>
-          Provider credentials are encrypted before storage. Saved passwords
-          and bot tokens are never returned to the dashboard.
+          Provider credentials are encrypted before storage. Saved passwords,
+          API keys, and bot tokens are never returned to the dashboard.
         </p>
       </div>
 
@@ -224,15 +240,15 @@ export default function SettingsPage() {
                 <Mail size={20} />
               </span>
               <div>
-                <h2>Email / SMTP</h2>
-                <p>Send messages and OTPs over your SMTP server.</p>
+                <h2>Email delivery</h2>
+                <p>Send messages and OTPs through SMTP or the Resend API.</p>
               </div>
             </div>
 
             <label className="settings-toggle">
               <span>
                 <strong>Enable email delivery</strong>
-                <small>Use this SMTP configuration for this project.</small>
+                <small>Use this email provider for this project.</small>
               </span>
               <input
                 type="checkbox"
@@ -247,6 +263,22 @@ export default function SettingsPage() {
             </label>
 
             <div className="settings-fields">
+              <label>
+                Email provider
+                <select
+                  value={email.emailProvider}
+                  onChange={(event) =>
+                    setEmail((current) => ({
+                      ...current,
+                      emailProvider:
+                        event.target.value === "smtp" ? "smtp" : "resend",
+                    }))
+                  }
+                >
+                  <option value="resend">Resend (HTTPS, works on Render Free)</option>
+                  <option value="smtp">SMTP</option>
+                </select>
+              </label>
               <label>
                 Sender email
                 <input
@@ -275,83 +307,113 @@ export default function SettingsPage() {
                   placeholder="OpenComm"
                 />
               </label>
-              <div className="settings-field-row">
-                <label>
-                  SMTP host
-                  <input
-                    autoComplete="url"
-                    value={email.smtpHost}
-                    onChange={(event) =>
-                      setEmail((current) => ({
-                        ...current,
-                        smtpHost: event.target.value,
-                      }))
-                    }
-                    placeholder="smtp.example.com"
-                  />
-                </label>
-                <label>
-                  Port
-                  <input
-                    type="number"
-                    min="1"
-                    max="65535"
-                    value={email.smtpPort}
-                    onChange={(event) =>
-                      setEmail((current) => ({
-                        ...current,
-                        smtpPort: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              </div>
-              <label>
-                SMTP username
-                <input
-                  autoComplete="username"
-                  value={email.smtpUsername}
-                  onChange={(event) =>
-                    setEmail((current) => ({
-                      ...current,
-                      smtpUsername: event.target.value,
-                    }))
-                  }
-                  placeholder="SMTP username"
-                />
-              </label>
-              <label>
-                SMTP password
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={email.smtpPassword}
-                  onChange={(event) =>
-                    setEmail((current) => ({
-                      ...current,
-                      smtpPassword: event.target.value,
-                    }))
-                  }
-                  placeholder={
-                    hasEmailPassword
-                      ? "Saved securely — leave blank to keep"
-                      : "Enter SMTP password"
-                  }
-                />
-              </label>
-              <label className="settings-checkbox">
-                <input
-                  type="checkbox"
-                  checked={email.smtpSecure}
-                  onChange={(event) =>
-                    setEmail((current) => ({
-                      ...current,
-                      smtpSecure: event.target.checked,
-                    }))
-                  }
-                />
-                Use secure SMTP connection (TLS)
-              </label>
+              {email.emailProvider === "resend" ? (
+                <>
+                  <label>
+                    Resend API key
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={email.resendApiKey}
+                      onChange={(event) =>
+                        setEmail((current) => ({
+                          ...current,
+                          resendApiKey: event.target.value,
+                        }))
+                      }
+                      placeholder={
+                        hasResendApiKey
+                          ? "Saved securely — leave blank to keep"
+                          : "Enter your Resend API key"
+                      }
+                    />
+                  </label>
+                  <div className="settings-help">
+                    Verify your sender domain in Resend and use an address on
+                    that domain. API keys are encrypted and never shown again.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="settings-field-row">
+                    <label>
+                      SMTP host
+                      <input
+                        autoComplete="url"
+                        value={email.smtpHost}
+                        onChange={(event) =>
+                          setEmail((current) => ({
+                            ...current,
+                            smtpHost: event.target.value,
+                          }))
+                        }
+                        placeholder="smtp.example.com"
+                      />
+                    </label>
+                    <label>
+                      Port
+                      <input
+                        type="number"
+                        min="1"
+                        max="65535"
+                        value={email.smtpPort}
+                        onChange={(event) =>
+                          setEmail((current) => ({
+                            ...current,
+                            smtpPort: event.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    SMTP username
+                    <input
+                      autoComplete="username"
+                      value={email.smtpUsername}
+                      onChange={(event) =>
+                        setEmail((current) => ({
+                          ...current,
+                          smtpUsername: event.target.value,
+                        }))
+                      }
+                      placeholder="SMTP username"
+                    />
+                  </label>
+                  <label>
+                    SMTP password
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={email.smtpPassword}
+                      onChange={(event) =>
+                        setEmail((current) => ({
+                          ...current,
+                          smtpPassword: event.target.value,
+                        }))
+                      }
+                      placeholder={
+                        hasEmailPassword
+                          ? "Saved securely — leave blank to keep"
+                          : "Enter SMTP password"
+                      }
+                    />
+                  </label>
+                  <label className="settings-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={email.smtpSecure}
+                      onChange={(event) =>
+                        setEmail((current) => ({
+                          ...current,
+                          smtpSecure: event.target.checked,
+                        }))
+                      }
+                    />
+                    Use secure SMTP connection (TLS)
+                  </label>
+                </>
+              )}
             </div>
 
             <button

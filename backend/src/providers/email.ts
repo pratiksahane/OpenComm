@@ -1,5 +1,5 @@
-
 import nodemailer from "nodemailer";
+import { decryptCredential } from "../lib/credentialEncryption.js";
 
 export interface EmailSendInput {
   recipient: string;
@@ -23,7 +23,85 @@ export interface EmailSendResult {
   error?: string;
 }
 
-export class EmailProvider {
+export interface EmailSender {
+  send(input: EmailSendInput): Promise<EmailSendResult>;
+}
+
+export type EmailProviderSettings = {
+  enabled: boolean;
+  emailProvider: string;
+  senderEmail: string | null;
+  senderName: string | null;
+  smtpHost: string | null;
+  smtpPort: number | null;
+  smtpSecure: boolean;
+  smtpUsername: string | null;
+  smtpPasswordEncrypted: string | null;
+  resendApiKeyEncrypted: string | null;
+};
+
+export function getEmailConfigurationError(
+  config: EmailProviderSettings | null
+): string | null {
+  if (!config?.enabled) {
+    return "Email is not configured for this project. Configure it in Settings.";
+  }
+  if (!config.senderEmail) {
+    return "Email configuration is incomplete. Check Settings.";
+  }
+  if (config.emailProvider === "resend") {
+    return config.resendApiKeyEncrypted
+      ? null
+      : "Resend API key is missing. Check Settings.";
+  }
+  if (
+    config.emailProvider !== "smtp" ||
+    !config.smtpHost ||
+    !config.smtpPort ||
+    !config.smtpUsername ||
+    !config.smtpPasswordEncrypted
+  ) {
+    return "Email configuration is incomplete. Check Settings.";
+  }
+  return null;
+}
+
+export function createEmailProvider(
+  config: EmailProviderSettings
+): EmailSender {
+  if (!config.senderEmail) {
+    throw new Error("Email sender address is missing");
+  }
+  if (config.emailProvider === "resend") {
+    if (!config.resendApiKeyEncrypted) {
+      throw new Error("Resend API key is missing");
+    }
+    return new ResendEmailProvider({
+      senderEmail: config.senderEmail,
+      senderName: config.senderName,
+      apiKey: decryptCredential(config.resendApiKeyEncrypted),
+    });
+  }
+  if (
+    !config.smtpHost ||
+    !config.smtpPort ||
+    !config.smtpUsername ||
+    !config.smtpPasswordEncrypted
+  ) {
+    throw new Error("SMTP configuration is incomplete");
+  }
+  return new EmailProvider({
+    senderEmail: config.senderEmail,
+    senderName: config.senderName,
+    smtpHost: config.smtpHost,
+    smtpPort: config.smtpPort,
+    smtpSecure: config.smtpSecure,
+    smtpUsername: config.smtpUsername,
+    smtpPassword: decryptCredential(config.smtpPasswordEncrypted),
+  });
+}
+
+export class EmailProvider implements EmailSender {
   constructor(private readonly config: EmailProviderConfig) {}
 
   async send(input: EmailSendInput): Promise<EmailSendResult> {
@@ -64,6 +142,64 @@ export class EmailProvider {
           error instanceof Error
             ? error.message
             : "Email sending failed",
+      };
+    }
+  }
+}
+
+type ResendEmailProviderConfig = {
+  senderEmail: string;
+  senderName: string | null;
+  apiKey: string;
+};
+
+class ResendEmailProvider implements EmailSender {
+  constructor(private readonly config: ResendEmailProviderConfig) {}
+
+  async send(input: EmailSendInput): Promise<EmailSendResult> {
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.config.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: this.config.senderName
+            ? `${this.config.senderName} <${this.config.senderEmail}>`
+            : this.config.senderEmail,
+          to: [input.recipient],
+          subject: "OpenComm Message",
+          text: input.message,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const result = (await response.json()) as {
+        id?: string;
+        message?: string;
+      };
+      if (!response.ok) {
+        return {
+          status: "failed",
+          provider: "resend",
+          error:
+            result.message ||
+            `Resend API request failed (${response.status})`,
+        };
+      }
+
+      return {
+        status: "sent",
+        provider: "resend",
+        ...(result.id ? { messageId: result.id } : {}),
+      };
+    } catch (error) {
+      return {
+        status: "failed",
+        provider: "resend",
+        error:
+          error instanceof Error ? error.message : "Resend request failed",
       };
     }
   }

@@ -24,6 +24,7 @@ export async function settingsRoutes(app: FastifyInstance) {
         providers: configs.map((config) => ({
           channel: config.channel,
           enabled: config.enabled,
+          emailProvider: config.emailProvider,
           senderEmail: config.senderEmail,
           senderName: config.senderName,
           smtpHost: config.smtpHost,
@@ -32,6 +33,7 @@ export async function settingsRoutes(app: FastifyInstance) {
           smtpUsername: config.smtpUsername,
           // Only indicate whether a secret has been saved.
           hasPassword: Boolean(config.smtpPasswordEncrypted),
+          hasResendApiKey: Boolean(config.resendApiKeyEncrypted),
           hasBotToken: Boolean(config.telegramBotTokenEncrypted),
         })),
       };
@@ -55,6 +57,7 @@ export async function settingsRoutes(app: FastifyInstance) {
           required: ["enabled"],
           properties: {
             enabled: { type: "boolean" },
+            emailProvider: { type: "string", enum: ["smtp", "resend"] },
             senderEmail: { type: "string" },
             senderName: { type: "string" },
             smtpHost: { type: "string" },
@@ -67,6 +70,7 @@ export async function settingsRoutes(app: FastifyInstance) {
             smtpSecure: { type: "boolean" },
             smtpUsername: { type: "string" },
             smtpPassword: { type: "string" },
+            resendApiKey: { type: "string" },
             botToken: { type: "string" },
           },
         },
@@ -105,13 +109,37 @@ export async function settingsRoutes(app: FastifyInstance) {
       let data: Record<string, unknown>;
 
       if (channel === "email") {
+        const emailProvider =
+          body.emailProvider === undefined ? "smtp" : body.emailProvider;
         const senderEmail = body.senderEmail;
-        const smtpHost = body.smtpHost;
-        const smtpPort = Number(body.smtpPort);
-        const smtpUsername = body.smtpUsername;
-        const smtpPassword = body.smtpPassword;
+        const resendApiKey = body.resendApiKey;
 
-        if (body.enabled) {
+        if (emailProvider !== "smtp" && emailProvider !== "resend") {
+          return reply.status(400).send({
+            error: "Email provider must be smtp or resend",
+          });
+        }
+
+        if (body.enabled && emailProvider === "resend") {
+          const hasNewResendApiKey =
+            typeof resendApiKey === "string" && Boolean(resendApiKey.trim());
+          if (
+            typeof senderEmail !== "string" ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail) ||
+            (!hasNewResendApiKey && !existing?.resendApiKeyEncrypted)
+          ) {
+            return reply.status(400).send({
+              error: "Enabled Resend settings require a valid senderEmail and API key",
+            });
+          }
+        }
+
+        if (body.enabled && emailProvider === "smtp") {
+          const smtpHost = body.smtpHost;
+          const smtpPort = Number(body.smtpPort);
+          const smtpUsername = body.smtpUsername;
+          const smtpPassword = body.smtpPassword;
+
           if (
             typeof senderEmail !== "string" ||
             !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(senderEmail) ||
@@ -126,38 +154,60 @@ export async function settingsRoutes(app: FastifyInstance) {
               !existing?.smtpPasswordEncrypted)
           ) {
             return reply.status(400).send({
-              error:
-                "Enabled email settings require a valid senderEmail, smtpHost, smtpPort, smtpUsername and smtpPassword",
+              error: "Enabled SMTP settings require a valid senderEmail, smtpHost, smtpPort, smtpUsername and smtpPassword",
             });
           }
         }
 
         data = {
           enabled: body.enabled,
+          emailProvider,
           senderEmail:
             typeof senderEmail === "string" ? senderEmail.trim() : null,
           senderName:
             typeof body.senderName === "string"
               ? body.senderName.trim()
               : null,
-          smtpHost:
-            typeof smtpHost === "string" ? smtpHost.trim() : null,
-          smtpPort: Number.isInteger(smtpPort) ? smtpPort : null,
-          smtpSecure: body.smtpSecure === true,
-          smtpUsername:
-            typeof smtpUsername === "string"
-              ? smtpUsername.trim()
-              : null,
         };
 
-        // Blank password means retain the existing saved password.
-        if (typeof smtpPassword === "string" && smtpPassword.length > 0) {
-          if (smtpPassword.length > 1024) {
-            return reply.status(400).send({
-              error: "SMTP password is too long",
-            });
+        if (emailProvider === "smtp") {
+          const smtpHost = body.smtpHost;
+          const smtpPort = Number(body.smtpPort);
+          const smtpUsername = body.smtpUsername;
+          const smtpPassword = body.smtpPassword;
+
+          data.smtpHost =
+            typeof smtpHost === "string" ? smtpHost.trim() : null;
+          data.smtpPort = Number.isInteger(smtpPort) ? smtpPort : null;
+          data.smtpSecure = body.smtpSecure === true;
+          data.smtpUsername =
+            typeof smtpUsername === "string"
+              ? smtpUsername.trim()
+              : null;
+
+          // Blank password means retain the existing saved password.
+          if (typeof smtpPassword === "string" && smtpPassword.length > 0) {
+            if (smtpPassword.length > 1024) {
+              return reply.status(400).send({
+                error: "SMTP password is too long",
+              });
+            }
+            data.smtpPasswordEncrypted = encryptCredential(smtpPassword);
           }
-          data.smtpPasswordEncrypted = encryptCredential(smtpPassword);
+        }
+
+        if (emailProvider === "resend") {
+          if (
+            typeof resendApiKey === "string" &&
+            resendApiKey.trim().length > 0
+          ) {
+            if (resendApiKey.length > 1024) {
+              return reply.status(400).send({
+                error: "Resend API key is too long",
+              });
+            }
+            data.resendApiKeyEncrypted = encryptCredential(resendApiKey.trim());
+          }
         }
       } else {
         const botToken = body.botToken;

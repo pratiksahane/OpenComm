@@ -67,11 +67,13 @@ model ProviderConfig {
 
   senderEmail           String?
   senderName            String?
+  emailProvider         String  @default("smtp")
   smtpHost              String?
   smtpPort              Int?
   smtpSecure            Boolean @default(false)
   smtpUsername          String?
   smtpPasswordEncrypted String?
+  resendApiKeyEncrypted String?
 
   telegramBotTokenEncrypted String?
 

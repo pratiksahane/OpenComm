@@ -3,7 +3,10 @@ import { prisma } from "../lib/prisma.js";
 import { authenticateApiKey } from "../middleware/apiKey.js";
 
 import { MockProvider } from "../providers/mock.js";
-import { EmailProvider } from "../providers/email.js";
+import {
+  createEmailProvider,
+  getEmailConfigurationError,
+} from "../providers/email.js";
 import { TelegramProvider } from "../providers/telegram.js";
 import { dispatchWebhookEvent } from "../services/webhookServices.js";
 import { writeLog } from "../lib/logging.js";
@@ -397,37 +400,22 @@ export async function eventRoutes(app: FastifyInstance) {
               },
             });
 
-            if (
-              !config?.enabled ||
-              !config.senderEmail ||
-              !config.smtpHost ||
-              !config.smtpPort ||
-              !config.smtpUsername ||
-              !config.smtpPasswordEncrypted
-            ) {
+            const emailConfigurationError =
+              getEmailConfigurationError(config);
+            if (!config || emailConfigurationError) {
               results.push({
                 channel: item.channel,
                 recipient,
                 status: "failed",
-                provider: "smtp",
-                error: config?.enabled
-                  ? "Email configuration is incomplete. Check Settings."
-                  : "Email is not configured for this project. Configure it in Settings.",
+                provider: config?.emailProvider ?? "email",
+                error:
+                  emailConfigurationError ??
+                  "Email is not configured for this project. Configure it in Settings.",
               });
               continue;
             }
 
-            const provider = new EmailProvider({
-              senderEmail: config.senderEmail,
-              senderName: config.senderName,
-              smtpHost: config.smtpHost,
-              smtpPort: config.smtpPort,
-              smtpSecure: config.smtpSecure,
-              smtpUsername: config.smtpUsername,
-              smtpPassword: decryptCredential(
-                config.smtpPasswordEncrypted
-              ),
-            });
+            const provider = createEmailProvider(config);
 
             result = await provider.send({
               recipient,
