@@ -283,6 +283,32 @@ export async function eventRoutes(app: FastifyInstance) {
           });
         }
 
+        const templateParameters = [
+          ...registeredEvent.message.matchAll(
+            /{{\s*([a-zA-Z0-9_]+)\s*}}/g
+          ),
+        ]
+          .map((match) => match[1])
+          .filter((parameter): parameter is string => parameter !== undefined);
+        const missingParameters = [
+          ...new Set(
+            templateParameters.filter((parameter) => {
+              const value = body.data[parameter];
+              return (
+                value === undefined ||
+                value === null ||
+                (typeof value === "string" && !value.trim())
+              );
+            })
+          ),
+        ];
+
+        if (missingParameters.length > 0) {
+          return reply.status(400).send({
+            error: `Missing template parameters: ${missingParameters.join(", ")}`,
+          });
+        }
+
         const registeredChannels =
           registeredEvent.channels as unknown as RegisteredChannel[];
 
@@ -295,14 +321,10 @@ export async function eventRoutes(app: FastifyInstance) {
          * {{orderId}}
          */
 
-        let finalMessage = registeredEvent.message;
-
-        for (const [key, value] of Object.entries(body.data)) {
-          finalMessage = finalMessage.replaceAll(
-            `{{${key}}}`,
-            String(value)
-          );
-        }
+        const finalMessage = registeredEvent.message.replace(
+          /{{\s*([a-zA-Z0-9_]+)\s*}}/g,
+          (_placeholder, parameter: string) => String(body.data[parameter])
+        );
 
         const results: Array<{
           messageId?: string;
