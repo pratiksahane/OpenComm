@@ -1,0 +1,25 @@
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+
+# Installed dependencies and build output
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+coverage/
+
+# Generated local Prisma client
+backend/src/generated/prisma/
+backend/prisma7.config.js
+backend/prisma7.config.d.ts
+backend/prisma7.config.js.map
+backend/prisma7.config.d.ts.map
+
+# Tool-generated assistant skill folders
+backend/.agents/
+backend/.claude/
+backend/.cursor/
+backend/.devin/
+backend/.windsurf/

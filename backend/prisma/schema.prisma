@@ -1,0 +1,186 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  name         String?
+  passwordHash String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @default(now()) @updatedAt
+  projects     Project[]
+  sessions     UserSession[]
+}
+
+model UserSession {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Otp {
+  id          String    @id @default(cuid())
+  recipient   String
+  channel     String
+  otpHash     String
+  expiresAt   DateTime
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  status      String    @default("pending")
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model Project {
+  id              String           @id @default(cuid())
+  name            String
+  createdAt       DateTime         @default(now())
+  userId          String
+  apiKeys         ApiKey[]
+  events          Event[]
+  messages        Message[]
+  otps            Otp[]
+  webhooks        Webhook[]
+  logs            Log[]
+  providerConfigs ProviderConfig[]
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model ProviderConfig {
+  id      String  @id @default(cuid())
+  channel String
+  enabled Boolean @default(false)
+
+  senderEmail           String?
+  senderName            String?
+  smtpHost              String?
+  smtpPort              Int?
+  smtpSecure            Boolean @default(false)
+  smtpUsername          String?
+  smtpPasswordEncrypted String?
+
+  telegramBotTokenEncrypted String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, channel])
+  @@index([projectId])
+}
+
+model Log {
+  id       String @id @default(cuid())
+  level    String @default("info")
+  category String
+  action   String
+  message  String
+
+  method     String?
+  path       String?
+  statusCode Int?
+  durationMs Int?
+
+  // Never store API keys or other secrets here.
+  ip        String?
+  userAgent String?
+
+  metadata  Json?
+  createdAt DateTime @default(now())
+
+  // Nullable because invalid API-key requests may not identify a project.
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([category, createdAt])
+  @@index([level, createdAt])
+  @@index([projectId, createdAt])
+}
+
+model ApiKey {
+  id        String    @id @default(cuid())
+  key       String    @unique
+  name      String?
+  revoked   Boolean   @default(false)
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model Event {
+  id        String   @id @default(cuid())
+  event     String
+  message   String
+  channels  Json
+  status    String   @default("active")
+  createdAt DateTime @default(now())
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  messages Message[]
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  channel   String
+  recipient String
+  message   String
+  status    String   @default("pending")
+  provider  String?
+  createdAt DateTime @default(now())
+  projectId String
+  eventId   String?
+  event     Event?   @relation(fields: [eventId], references: [id])
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+}
+
+model Webhook {
+  id        String   @id @default(cuid())
+  url       String
+  events    String[]
+  secret    String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  deliveries WebhookDelivery[]
+}
+
+model WebhookDelivery {
+  id            String    @id @default(cuid())
+  event         String
+  payload       Json
+  status        String    @default("pending")
+  attempts      Int       @default(0)
+  responseCode  Int?
+  lastError     String?
+  nextAttemptAt DateTime?
+  createdAt     DateTime  @default(now())
+  deliveredAt   DateTime?
+
+  webhookId String
+  webhook   Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+}
