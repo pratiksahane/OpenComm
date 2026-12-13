@@ -6,6 +6,8 @@ export interface SendMessageInput {
 export interface SendMessageResult {
   status: "delivered" | "failed";
   provider: string;
+  error?: string;
+  retryable?: boolean;
 }
 
 export class MockProvider {

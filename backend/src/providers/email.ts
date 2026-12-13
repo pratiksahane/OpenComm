@@ -21,6 +21,70 @@ export interface EmailSendResult {
   provider: string;
   messageId?: string;
   error?: string;
+  retryable?: boolean;
+}
+
+const TRANSIENT_ERROR_CODES = new Set([
+  "ETIMEDOUT",
+  "ETIMEOUT",
+  "ESOCKETTIMEDOUT",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EAI_NODATA",
+  "EDNS",
+  "EPIPE",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "ENETRESET",
+  "EHOSTUNREACH",
+  "EHOSTDOWN",
+  "ESOCKET",
+  "ECONNECTION",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+
+function isTransientSmtpError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return true;
+  const err = error as {
+    code?: string;
+    responseCode?: number;
+    message?: string;
+    name?: string;
+    cause?: { code?: string; message?: string };
+  };
+  if (err.code && TRANSIENT_ERROR_CODES.has(err.code)) return true;
+  if (err.cause?.code && TRANSIENT_ERROR_CODES.has(err.cause.code)) return true;
+  if (typeof err.responseCode === "number") {
+    // SMTP 4xx codes are temporary/transient failures; 5xx are usually permanent.
+    if (err.responseCode >= 400 && err.responseCode < 500) return true;
+    if (err.responseCode >= 500) return false;
+  }
+  const msg = `${err.message || ""} ${err.cause?.message || ""}`.toLowerCase();
+  if (
+    msg.includes("timeout") ||
+    msg.includes("timed out") ||
+    msg.includes("greeting never received") ||
+    msg.includes("connection closed") ||
+    msg.includes("unexpected close") ||
+    msg.includes("econn") ||
+    msg.includes("socket") ||
+    msg.includes("network") ||
+    msg.includes("enotfound") ||
+    msg.includes("eai_again") ||
+    msg.includes("try again") ||
+    msg.includes("temporarily")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isTransientHttpStatus(status: number): boolean {
+  return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 
 export interface EmailSender {
@@ -110,6 +174,9 @@ export class EmailProvider implements EmailSender {
         host: this.config.smtpHost,
         port: this.config.smtpPort,
         secure: this.config.smtpSecure,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
         tls: {
           rejectUnauthorized: false,
         },
@@ -138,6 +205,7 @@ export class EmailProvider implements EmailSender {
       return {
         status: "failed",
         provider: "smtp",
+        retryable: isTransientSmtpError(error),
         error:
           error instanceof Error
             ? error.message
@@ -183,6 +251,7 @@ class ResendEmailProvider implements EmailSender {
         return {
           status: "failed",
           provider: "resend",
+          retryable: isTransientHttpStatus(response.status),
           error:
             result.message ||
             `Resend API request failed (${response.status})`,
@@ -198,6 +267,7 @@ class ResendEmailProvider implements EmailSender {
       return {
         status: "failed",
         provider: "resend",
+        retryable: true,
         error:
           error instanceof Error ? error.message : "Resend request failed",
       };

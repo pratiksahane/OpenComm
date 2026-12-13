@@ -22,16 +22,19 @@ import {
   FlaskConical,
   ShieldCheck,
   Mail,
-Server,
+  Server,
   LogOut,
+  GitBranch,
 } from "lucide-react";
 
 import "./App.css";
 import WebhooksPage from "./WebhooksPage";
 import SettingsPage from "./Setting";
 import AuthPage from "./AuthPage";
+import WorkflowsPage from "./workflows/WorkflowsPage";
 import { isAuthUser, type AuthUser } from "./auth";
 import { API_URL, apiFetch, setActiveProjectId } from "./api";
+import PostmanConsole from "./PostmanConsole";
 
 // =========================================================
 // TYPES
@@ -75,6 +78,7 @@ type MessageStatus =
   | "delivered"
   | "failed"
   | "pending"
+  | "retrying"
   | "sent"
   | "timeout"
   | "partial";
@@ -86,10 +90,41 @@ type Message = {
   message: string;
   status: MessageStatus;
   provider: string | null;
+  attempts?: number;
+  maxAttempts?: number;
+  lastError?: string | null;
+  nextRetryAt?: string | null;
+  lastAttemptAt?: string | null;
+  deliveredAt?: string | null;
   projectId: string;
   eventId?: string | null;
   createdAt: string;
 };
+
+function renderMessageStatusBadge(status: MessageStatus) {
+  if (status === "failed") {
+    return (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "#dc2626" }}>
+        <XCircle size={16} />
+        Failed
+      </span>
+    );
+  }
+  if (status === "retrying" || status === "pending") {
+    return (
+      <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "#d97706" }}>
+        <Clock size={16} />
+        {status === "retrying" ? "Retrying" : "Pending"}
+      </span>
+    );
+  }
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+      <CheckCircle2 size={16} />
+      {status}
+    </span>
+  );
+}
 
 type EventChannel = {
   channel: "email" | "telegram" | "mock";
@@ -145,6 +180,10 @@ const navItems: NavItem[] = [
   {
     name: "Events",
     icon: Zap,
+  },
+  {
+    name: "Workflows",
+    icon: GitBranch,
   },
   {
     name: "Messages",
@@ -320,6 +359,10 @@ function DashboardApp({
   const [messageError, setMessageError] =
     useState("");
 
+  const [otpCount, setOtpCount] = useState(0);
+  const [loadingOtpCount, setLoadingOtpCount] = useState(true);
+  const [otpCountError, setOtpCountError] = useState("");
+
   const [selectedMessage, setSelectedMessage] =
     useState<Message | null>(null);
 
@@ -443,6 +486,33 @@ function DashboardApp({
       });
   };
 
+  const fetchOtpCount = () => {
+    setLoadingOtpCount(true);
+    setOtpCountError("");
+
+    apiFetch("/v1/otp/count", { method: "GET" })
+      .then(async (response) => {
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || "Failed to fetch OTP count");
+        }
+
+        if (typeof data.count !== "number") {
+          throw new Error("Unexpected response while fetching OTP count");
+        }
+
+        setOtpCount(data.count);
+      })
+      .catch((error) => {
+        console.error("Failed to fetch OTP count:", error);
+        setOtpCountError(
+          error instanceof Error ? error.message : "Failed to fetch OTP count"
+        );
+      })
+      .finally(() => setLoadingOtpCount(false));
+  };
+
   // =======================================================
   // FETCH PROJECTS
   // =======================================================
@@ -527,6 +597,7 @@ const createProject = async () => {
     setActiveProjectId(createdProject.id);
     setApiKeys([]);
     fetchMessages();
+    fetchOtpCount();
     fetchEvents();
     fetchApiKeys();
 
@@ -665,6 +736,7 @@ const createProject = async () => {
     setSelectedProject(project);
     setActiveProjectId(project.id);
     fetchMessages();
+    fetchOtpCount();
     fetchEvents();
     fetchApiKeys();
     if (activePage === "Logs") fetchLogs();
@@ -768,6 +840,7 @@ const createProject = async () => {
 
   useEffect(() => {
     fetchMessages();
+    fetchOtpCount();
     fetchProjects();
     fetchEvents();
     fetchApiKeys();
@@ -1025,6 +1098,9 @@ const createProject = async () => {
             loadingMessages={
               loadingMessages
             }
+            otpCount={otpCount}
+            loadingOtpCount={loadingOtpCount}
+            otpCountError={otpCountError}
             messageError={
               messageError
             }
@@ -1055,6 +1131,8 @@ const createProject = async () => {
 )}
 
 {activePage === "Webhooks" && <WebhooksPage />}
+
+        {activePage === "Workflows" && <WorkflowsPage />}
 
         {activePage === "Settings" && <SettingsPage />}
 
@@ -1106,6 +1184,7 @@ const createProject = async () => {
             onRefresh={
               fetchEvents
             }
+            onMessagesRefresh={fetchMessages}
             selectedEvent={
               selectedEvent
             }
@@ -1122,7 +1201,7 @@ const createProject = async () => {
 
         {activePage ===
   "OTP" && (
-  <OtpPage />
+          <OtpPage onOtpCountRefresh={fetchOtpCount} />
 )}
 
         {activePage ===
@@ -1184,6 +1263,7 @@ function EventsPage({
   loadingEvents,
   eventError,
   onRefresh,
+  onMessagesRefresh,
   selectedEvent,
   onSelectEvent,
 }: {
@@ -1191,6 +1271,7 @@ function EventsPage({
   loadingEvents: boolean;
   eventError: string;
   onRefresh: () => void;
+  onMessagesRefresh: () => void;
   selectedEvent: OpenCommEvent | null;
   onSelectEvent: (
     event: OpenCommEvent | null
@@ -1247,15 +1328,6 @@ function EventsPage({
     triggerTelegramChatId,
     setTriggerTelegramChatId,
   ] = useState("");
-
-  const [triggerLoading, setTriggerLoading] =
-    useState(false);
-
-  const [triggerError, setTriggerError] =
-    useState("");
-
-  const [triggerResult, setTriggerResult] =
-    useState<any>(null);
 
   // =======================================================
   // SEARCH
@@ -1422,9 +1494,6 @@ function EventsPage({
 
     setTriggerTelegramChatId("");
 
-    setTriggerError("");
-
-    setTriggerResult(null);
   }
 
   // =======================================================
@@ -1442,114 +1511,6 @@ function EventsPage({
         [parameter]: value,
       })
     );
-  }
-
-  // =======================================================
-  // TRIGGER EVENT
-  // =======================================================
-
-  async function triggerEventRequest() {
-
-    setTriggerError("");
-    setTriggerResult(null);
-
-    if (!triggerEvent.trim()) {
-      setTriggerError(
-        "Please select an event."
-      );
-      return;
-    }
-
-    if (
-      !triggerEmail.trim() &&
-      !triggerTelegramChatId.trim()
-    ) {
-      setTriggerError(
-        "Provide at least an Email or Telegram Chat ID."
-      );
-      return;
-    }
-
-    const missingParameters =
-      triggerParameters.filter(
-        (parameter) =>
-          !triggerData[
-            parameter
-          ]?.trim()
-      );
-
-    if (
-      missingParameters.length > 0
-    ) {
-
-      setTriggerError(
-        `Missing parameters: ${missingParameters.join(
-          ", "
-        )}`
-      );
-
-      return;
-    }
-
-    setTriggerLoading(true);
-
-    try {
-
-      const response =
-        await apiFetch(
-          "/v1/events/trigger",
-          {
-            method: "POST",
-
-            headers: {
-              "Content-Type":
-                "application/json",
-
-            },
-
-            body: JSON.stringify({
-              event:
-                triggerEvent.trim(),
-
-              data: {
-                ...triggerData,
-
-                email:
-                  triggerEmail.trim(),
-
-                telegramChatId:
-                  triggerTelegramChatId.trim(),
-              },
-            }),
-          }
-        );
-
-      const data =
-        await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          data.error ||
-            "Failed to trigger event"
-        );
-      }
-
-      setTriggerResult(data);
-
-      onRefresh();
-
-    } catch (error) {
-
-      setTriggerError(
-        error instanceof Error
-          ? error.message
-          : "Failed to trigger event"
-      );
-
-    } finally {
-
-      setTriggerLoading(false);
-    }
   }
 
   // =======================================================
@@ -2373,105 +2334,24 @@ function EventsPage({
             </div>
           )}
 
-          {/* Error */}
-
-          {triggerError && (
-            <div
-              className="empty-message"
-              style={{
-                color: "#b91c1c",
-                marginBottom:
-                  "15px",
+          {triggerEvent && (
+            <PostmanConsole
+              endpoint="/v1/events/trigger"
+              bodyObject={{
+                event: triggerEvent.trim(),
+                data: {
+                  ...triggerData,
+                  email: triggerEmail.trim(),
+                  telegramChatId: triggerTelegramChatId.trim(),
+                },
               }}
-            >
-              {triggerError}
-            </div>
-          )}
-
-          {/* Trigger */}
-
-          <button
-            className="send-button"
-            onClick={
-              triggerEventRequest
-            }
-            disabled={
-              triggerLoading ||
-              !triggerEvent
-            }
-            style={{
-              width: "100%",
-              justifyContent:
-                "center",
-              opacity:
-                triggerLoading
-                  ? 0.6
-                  : 1,
-            }}
-          >
-
-            <Send size={16} />
-
-            {triggerLoading
-              ? "Triggering..."
-              : "Trigger Event"}
-
-          </button>
-
-          {/* Result */}
-
-          {triggerResult && (
-            <div
-              style={{
-                marginTop:
-                  "20px",
-                padding:
-                  "15px",
-                borderRadius:
-                  "10px",
-                background:
-                  "#f0fdf4",
-                border:
-                  "1px solid #bbf7d0",
+              sendLabel="Trigger Event"
+              description="Send a registered event with its data and recipients."
+              onResponseReceived={() => {
+                onRefresh();
+                onMessagesRefresh();
               }}
-            >
-
-              <strong
-                style={{
-                  color:
-                    "#166534",
-                  fontSize:
-                    "14px",
-                }}
-              >
-                Event triggered
-                successfully
-              </strong>
-
-              <pre
-                style={{
-                  marginTop:
-                    "12px",
-                  padding:
-                    "12px",
-                  overflow:
-                    "auto",
-                  background:
-                    "#fff",
-                  borderRadius:
-                    "8px",
-                  fontSize:
-                    "12px",
-                }}
-              >
-                {JSON.stringify(
-                  triggerResult,
-                  null,
-                  2
-                )}
-              </pre>
-
-            </div>
+            />
           )}
 
         </section>
@@ -2897,27 +2777,7 @@ function EventsPage({
                     </span>
 
                     <div className="message-status">
-
-                      {message.status ===
-                      "failed" ? (
-                        <>
-                          <XCircle
-                            size={16}
-                          />
-                          Failed
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle2
-                            size={16}
-                          />
-                          {
-                            message
-                              .status
-                          }
-                        </>
-                      )}
-
+                      {renderMessageStatusBadge(message.status)}
                     </div>
 
                     <div className="message-time">
@@ -2976,6 +2836,111 @@ function MessagesPage({
 
   const [statusFilter, setStatusFilter] =
     useState("all");
+
+  const [retryingId, setRetryingId] =
+    useState<string | null>(null);
+
+  const [retryingAll, setRetryingAll] =
+    useState(false);
+
+  const [actionNotice, setActionNotice] =
+    useState("");
+
+  const [actionError, setActionError] =
+    useState("");
+
+  const hasPendingOrRetrying = messages.some(
+    (m) => m.status === "retrying" || m.status === "pending"
+  );
+
+  useEffect(() => {
+    if (!hasPendingOrRetrying) return;
+    const timer = window.setInterval(() => {
+      onRefresh();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingOrRetrying, onRefresh]);
+
+  const handleResendMessage = async (messageId: string) => {
+    setRetryingId(messageId);
+    setActionNotice("");
+    setActionError("");
+
+    try {
+      const response = await apiFetch(
+        `/v1/messages/${encodeURIComponent(messageId)}/resend`,
+        {
+          method: "POST",
+        }
+      );
+      const data = await response.json();
+
+      if (data.message && selectedMessage?.id === messageId) {
+        onSelectMessage(data.message);
+      }
+
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to resend message");
+      }
+
+      if (data.message?.status === "retrying") {
+        setActionNotice(
+          `Message still encountering network issues; scheduled next automatic retry.`
+        );
+      } else {
+        setActionNotice("Message resent successfully.");
+      }
+
+      onRefresh();
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "Failed to resend message"
+      );
+      onRefresh();
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
+  const handleRetryAllFailed = async () => {
+    setRetryingAll(true);
+    setActionNotice("");
+    setActionError("");
+
+    try {
+      const response = await apiFetch("/v1/messages/retry-failed", {
+        method: "POST",
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to retry failed messages");
+      }
+
+      const deliveredCount = Array.isArray(data.results)
+        ? data.results.filter(
+            (r: { status: string }) =>
+              r.status === "sent" || r.status === "delivered"
+          ).length
+        : 0;
+      setActionNotice(
+        `Processed ${data.retriedCount ?? 0} message(s): ${deliveredCount} delivered.`
+      );
+      onRefresh();
+    } catch (error) {
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : "Failed to retry failed messages"
+      );
+    } finally {
+      setRetryingAll(false);
+    }
+  };
+
+  const retryableCount = messages.filter(
+    (m) => m.status === "failed" || m.status === "retrying"
+  ).length;
 
   const filteredMessages =
     messages.filter((message) => {
@@ -3110,6 +3075,52 @@ function MessagesPage({
               ).toLocaleString()}
             </p>
 
+            {typeof selectedMessage.attempts === "number" && (
+              <p>
+                <strong>Attempts:</strong>{" "}
+                {selectedMessage.attempts} / {selectedMessage.maxAttempts ?? 5}
+              </p>
+            )}
+
+            {selectedMessage.nextRetryAt && (
+              <p>
+                <strong>Next Auto Retry:</strong>{" "}
+                {new Date(selectedMessage.nextRetryAt).toLocaleString()}
+              </p>
+            )}
+
+            {selectedMessage.deliveredAt && (
+              <p>
+                <strong>Delivered At:</strong>{" "}
+                {new Date(selectedMessage.deliveredAt).toLocaleString()}
+              </p>
+            )}
+
+            {selectedMessage.lastError && (
+              <p style={{ color: "#dc2626" }}>
+                <strong>Last Error:</strong>{" "}
+                {selectedMessage.lastError}
+              </p>
+            )}
+
+            {(selectedMessage.status === "failed" ||
+              selectedMessage.status === "retrying" ||
+              selectedMessage.status === "pending") && (
+              <div style={{ marginTop: "14px" }}>
+                <button
+                  className="primary-button"
+                  disabled={retryingId === selectedMessage.id}
+                  onClick={() => void handleResendMessage(selectedMessage.id)}
+                  style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+                >
+                  <RefreshCw size={15} />
+                  {retryingId === selectedMessage.id
+                    ? "Resending..."
+                    : "Resend Now"}
+                </button>
+              </div>
+            )}
+
           </div>
 
         </div>
@@ -3132,26 +3143,56 @@ function MessagesPage({
           <p className="welcome-text">
             View and manage all
             messages sent through
-            OpenComm.
+            OpenComm. Failed network/system deliveries auto-retry automatically.
           </p>
 
         </div>
 
-        <button
-          className="documentation-button"
-          onClick={onRefresh}
-          disabled={
-            loadingMessages
-          }
-        >
-          <RefreshCw
-            size={16}
-          />
+        <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
+          {retryableCount > 0 && (
+            <button
+              className="primary-button"
+              onClick={() => void handleRetryAllFailed()}
+              disabled={retryingAll || loadingMessages}
+              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+            >
+              <RefreshCw size={15} />
+              {retryingAll
+                ? "Retrying..."
+                : `Retry Failed (${retryableCount})`}
+            </button>
+          )}
 
-          Refresh
-        </button>
+          <button
+            className="documentation-button"
+            onClick={onRefresh}
+            disabled={
+              loadingMessages
+            }
+          >
+            <RefreshCw
+              size={16}
+            />
+
+            Refresh
+          </button>
+        </div>
 
       </section>
+
+      {actionError && (
+        <div className="webhook-alert webhook-alert-error" style={{ marginBottom: "16px" }}>
+          <XCircle size={17} />
+          {actionError}
+        </div>
+      )}
+
+      {actionNotice && (
+        <div className="webhook-alert webhook-alert-success" style={{ marginBottom: "16px" }}>
+          <CheckCircle2 size={17} />
+          {actionNotice}
+        </div>
+      )}
 
       {/* Stats */}
 
@@ -3372,6 +3413,10 @@ function MessagesPage({
               Sent
             </option>
 
+            <option value="retrying">
+              Retrying
+            </option>
+
             <option value="failed">
               Failed
             </option>
@@ -3445,6 +3490,12 @@ function MessagesPage({
                   <span>
                     To:{" "}
                     {message.recipient}
+                    {message.status === "retrying" && message.nextRetryAt && (
+                      <> · Retry {message.attempts ?? 1}/{message.maxAttempts ?? 5} at {new Date(message.nextRetryAt).toLocaleTimeString()}</>
+                    )}
+                    {message.status === "failed" && message.lastError && (
+                      <> · {message.lastError}</>
+                    )}
                   </span>
 
                 </div>
@@ -3461,27 +3512,29 @@ function MessagesPage({
                 </span>
 
                 <div className="message-status">
-
-                  {message.status ===
-                  "failed" ? (
-                    <>
-                      <XCircle
-                        size={16}
-                      />
-                      Failed
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2
-                        size={16}
-                      />
-                      {
-                        message.status
-                      }
-                    </>
-                  )}
-
+                  {renderMessageStatusBadge(message.status)}
                 </div>
+
+                {(message.status === "failed" || message.status === "retrying") && (
+                  <button
+                    className="documentation-button"
+                    disabled={retryingId === message.id}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleResendMessage(message.id);
+                    }}
+                    style={{
+                      padding: "6px 10px",
+                      fontSize: "12px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                    {retryingId === message.id ? "Sending..." : "Resend"}
+                  </button>
+                )}
 
                 <div className="message-time">
 
@@ -3514,6 +3567,9 @@ function Dashboard({
   loadingProjects,
   messages,
   loadingMessages,
+  otpCount,
+  loadingOtpCount,
+  otpCountError,
   messageError,
   onViewAll,
    onOpenProject,
@@ -3522,6 +3578,9 @@ function Dashboard({
   loadingProjects: boolean;
   messages: Message[];
   loadingMessages: boolean;
+  otpCount: number;
+  loadingOtpCount: boolean;
+  otpCountError: string;
   messageError: string;
   onViewAll: () => void;
   onOpenProject: () => void;
@@ -3533,7 +3592,7 @@ function Dashboard({
       : null;
 
   const totalMessages =
-    messages.length;
+    messages.length + otpCount;
 
   const deliveredMessages =
     messages.filter(
@@ -3550,10 +3609,10 @@ function Dashboard({
     ).length;
 
   const deliveryRate =
-    totalMessages > 0
+    messages.length > 0
       ? Math.round(
           (deliveredMessages /
-            totalMessages) *
+            messages.length) *
             100
         )
       : 0;
@@ -3593,11 +3652,15 @@ function Dashboard({
         <StatCard
           title="Total Messages"
           value={
-            loadingMessages
+            loadingMessages || loadingOtpCount
               ? "..."
               : totalMessages.toString()
           }
-          description="All time"
+          description={
+            otpCountError
+              ? `Unable to load OTP count: ${otpCountError}`
+              : "Messages and OTPs all time"
+          }
           icon={
             <MessageSquare
               size={19}
@@ -3612,7 +3675,7 @@ function Dashboard({
               ? "..."
               : deliveredMessages.toString()
           }
-          description={`${deliveryRate}% delivery rate`}
+          description={`${deliveryRate}% message delivery rate`}
           icon={
             <CheckCircle2
               size={19}
@@ -3882,26 +3945,7 @@ function Dashboard({
                 </span>
 
                 <div className="message-status">
-
-                  {message.status ===
-                  "failed" ? (
-                    <>
-                      <XCircle
-                        size={16}
-                      />
-                      Failed
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2
-                        size={16}
-                      />
-                      {
-                        message.status
-                      }
-                    </>
-                  )}
-
+                  {renderMessageStatusBadge(message.status)}
                 </div>
 
                 <div className="message-time">
@@ -5312,109 +5356,20 @@ function ProvidersPage() {
 // OTP PAGE
 // =========================================================
 
-function OtpPage() {
+function OtpPage({
+  onOtpCountRefresh,
+}: {
+  onOtpCountRefresh: () => void;
+}) {
   const [channel, setChannel] = useState<"email" | "telegram">("email");
   const [recipient, setRecipient] = useState("");
   const [otpId, setOtpId] = useState("");
   const [otp, setOtp] = useState("");
 
-  const [loadingSend, setLoadingSend] = useState(false);
-  const [loadingVerify, setLoadingVerify] = useState(false);
   const [sendError, setSendError] = useState("");
   const [verifyError, setVerifyError] = useState("");
   const [sendSuccess, setSendSuccess] = useState("");
   const [verifySuccess, setVerifySuccess] = useState("");
-  const verifyDisabled = loadingVerify || !otpId || otp.length !== 5;
-
-  const sendOtp = async () => {
-    setSendError("");
-    setSendSuccess("");
-    setVerifyError("");
-    setVerifySuccess("");
-
-    if (!recipient.trim()) {
-      setSendError("Recipient is required.");
-      return;
-    }
-
-    setLoadingSend(true);
-
-    try {
-      const response = await apiFetch("/v1/otp/send", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          channel,
-          recipient: recipient.trim(),
-          length: 5,
-          expiryMinutes: 5,
-          maxAttempts: 3,
-        }),
-      });
-
-      const data = await response.json();
-      console.log("Fetched otps:", data);
-
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to send OTP");
-      }
-
-      setOtpId(data.id || data.otpId || "");
-      setOtp("");
-      setSendSuccess("OTP sent successfully. Enter the OTP below to verify.");
-    } catch (error) {
-      setSendError(error instanceof Error ? error.message : "Failed to send OTP");
-    } finally {
-      setLoadingSend(false);
-    }
-  };
-
-  const verifyOtp = async () => {
-    setVerifyError("");
-    setVerifySuccess("");
-
-    if (!otpId) {
-      setVerifyError("Send an OTP first.");
-      return;
-    }
-
-    if (!otp.trim()) {
-      setVerifyError("OTP is required.");
-      return;
-    }
-
-    setLoadingVerify(true);
-
-    try {
-      const response = await apiFetch("/v1/otp/verify", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          otpId,
-          otp: otp.trim(),
-        }),
-      });
-
-      const data = await response.json();
-      
-
-      if (!response.ok) {
-        throw new Error(data.error || "OTP verification failed");
-      }
-
-      setVerifySuccess("OTP verified successfully.");
-    } catch (error) {
-      setVerifyError(
-        error instanceof Error ? error.message : "OTP verification failed"
-      );
-    } finally {
-      setLoadingVerify(false);
-    }
-  };
 
   return (
     <div className="dashboard">
@@ -5466,10 +5421,46 @@ function OtpPage() {
           {sendError && <div className="empty-message" style={{ color: "#b91c1c" }}>{sendError}</div>}
           {sendSuccess && <div className="empty-message" style={{ color: "#15803d" }}>{sendSuccess}</div>}
 
-          <button className="send-button" onClick={sendOtp} disabled={loadingSend} style={{ width: "100%", justifyContent: "center" }}>
-            <ShieldCheck size={16} />
-            {loadingSend ? "Sending..." : "Send OTP"}
-          </button>
+          <PostmanConsole
+            endpoint="/v1/otp/send"
+            bodyObject={{
+              channel,
+              recipient: recipient.trim(),
+              length: 5,
+              expiryMinutes: 5,
+              maxAttempts: 3,
+            }}
+            sendLabel="Send OTP"
+            description="Create and send an OTP through the selected channel."
+            onResponseReceived={(response) => {
+              onOtpCountRefresh();
+              if (response.status >= 200 && response.status < 300) {
+                if (
+                  response.body &&
+                  typeof response.body === "object" &&
+                  "id" in response.body &&
+                  typeof response.body.id === "string"
+                ) {
+                  setOtpId(response.body.id);
+                }
+                setOtp("");
+                setSendError("");
+                setSendSuccess("OTP sent successfully. Enter the OTP below to verify.");
+                setVerifyError("");
+                setVerifySuccess("");
+              } else {
+                const error =
+                  response.body &&
+                  typeof response.body === "object" &&
+                  "error" in response.body &&
+                  typeof response.body.error === "string"
+                    ? response.body.error
+                    : "Failed to send OTP";
+                setSendError(error);
+                setSendSuccess("");
+              }
+            }}
+          />
         </div>
       </section>
 
@@ -5509,15 +5500,31 @@ function OtpPage() {
           {verifyError && <div className="empty-message" style={{ color: "#b91c1c" }}>{verifyError}</div>}
           {verifySuccess && <div className="empty-message" style={{ color: "#15803d" }}>{verifySuccess}</div>}
 
-         <button
-  className="send-button"
-  onClick={verifyOtp}
-  disabled={verifyDisabled}
-  style={{ width: "100%", justifyContent: "center", opacity: verifyDisabled ? 0.6 : 1 }}
->
-            <CheckCircle2 size={16} />
-            {loadingVerify ? "Verifying..." : "Verify OTP"}
-          </button>
+          <PostmanConsole
+            endpoint="/v1/otp/verify"
+            bodyObject={{
+              otpId,
+              otp: otp.trim(),
+            }}
+            sendLabel="Verify OTP"
+            description="Verify a code using its OTP ID and submitted value."
+            onResponseReceived={(response) => {
+              if (response.status >= 200 && response.status < 300) {
+                setVerifyError("");
+                setVerifySuccess("OTP verified successfully.");
+              } else {
+                const error =
+                  response.body &&
+                  typeof response.body === "object" &&
+                  "error" in response.body &&
+                  typeof response.body.error === "string"
+                    ? response.body.error
+                    : "OTP verification failed";
+                setVerifyError(error);
+                setVerifySuccess("");
+              }
+            }}
+          />
         </div>
       </section>
     </div>

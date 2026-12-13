@@ -15,6 +15,11 @@ import swaggerUI from "@fastify/swagger-ui";
 import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
 import { authRoutes } from "./routes/auth.js";
+import { workflowRoutes } from "./routes/workflows.js";
+import {
+  startMessageRetryWorker,
+  stopMessageRetryWorker,
+} from "./services/messageService.js";
 
 dotenv.config();
 
@@ -76,8 +81,31 @@ app.addHook("onResponse", async (request, reply) => {
   });
 });
 
+const allowedOrigins = [
+  "http://localhost:5173",
+  "http://localhost:3000",
+  "http://127.0.0.1:5173",
+  "http://127.0.0.1:3000",
+  process.env.CLIENT_URL,
+].filter(Boolean) as string[];
+
 app.register(cors, {
-  origin: "http://localhost:5173",
+  origin: (origin, cb) => {
+    // Allow non-browser requests (mobile apps, curl, server-to-server)
+    if (!origin) {
+      cb(null, true);
+      return;
+    }
+    // Allow configured origins or any local dev server port
+    if (
+      allowedOrigins.includes(origin) ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+    ) {
+      cb(null, true);
+      return;
+    }
+    cb(new Error(`Origin ${origin} not allowed by CORS`), false);
+  },
   credentials: true, // Allow cookies to be sent
   allowedHeaders: ["Content-Type", "Authorization", "X-OpenComm-Project-Id"],
   methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -156,14 +184,23 @@ await app.register(logRoutes);
 await app.register(settingsRoutes);
 await app.register(cookie);
 await app.register(authRoutes);
+await app.register(workflowRoutes);
 
 const PORT = Number(process.env.PORT) || 3000;
 
 app.listen({ port: PORT, host: "0.0.0.0" })
   .then(() => {
     console.log(`OpenComm API running on port ${PORT}`);
+    startMessageRetryWorker(app.log);
   })
   .catch((error) => {
     app.log.error(error);
     process.exit(1);
   });
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    stopMessageRetryWorker();
+    void app.close().then(() => process.exit(0));
+  });
+}

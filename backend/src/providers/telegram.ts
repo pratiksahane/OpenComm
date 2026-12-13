@@ -12,6 +12,7 @@ export interface TelegramSendResult {
   status: "sent" | "failed";
   provider: string;
   error?: string;
+  retryable?: boolean;
 }
 
 interface TelegramApiResponse {
@@ -43,9 +44,15 @@ export class TelegramProvider {
       const data = (await response.json()) as TelegramApiResponse;
 
       if (!response.ok || !data.ok) {
+        const retryable =
+          response.status === 408 ||
+          response.status === 425 ||
+          response.status === 429 ||
+          response.status >= 500;
         return {
           status: "failed",
           provider: "telegram",
+          retryable,
           error:
             data.description ||
             `Telegram API request failed (${response.status})`,
@@ -53,11 +60,15 @@ export class TelegramProvider {
       }
 
       return { status: "sent", provider: "telegram" };
-    } catch {
+    } catch (error) {
       return {
         status: "failed",
         provider: "telegram",
-        error: "Telegram request failed or timed out",
+        retryable: true,
+        error:
+          error instanceof Error
+            ? `Telegram network/timeout failure: ${error.message}`
+            : "Telegram request failed or timed out",
       };
     }
   }

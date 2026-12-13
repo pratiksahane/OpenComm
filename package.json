@@ -1,0 +1,13 @@
+{
+  "name": "opencomm",
+  "version": "1.0.0",
+  "description": "Unified communications API and dashboard",
+  "private": true,
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:dashboard": "npm --prefix dashboard run dev",
+    "build:backend": "npm --prefix backend run build",
+    "build:dashboard": "npm --prefix dashboard run build",
+    "build": "npm run build:backend && npm run build:dashboard"
+  }
+}

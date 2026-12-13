@@ -57,6 +57,7 @@ model Project {
   webhooks        Webhook[]
   logs            Log[]
   providerConfigs ProviderConfig[]
+  workflows       Workflow[]
   user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
@@ -143,17 +144,26 @@ model Event {
 }
 
 model Message {
-  id        String   @id @default(cuid())
-  channel   String
-  recipient String
-  message   String
-  status    String   @default("pending")
-  provider  String?
-  createdAt DateTime @default(now())
-  projectId String
-  eventId   String?
-  event     Event?   @relation(fields: [eventId], references: [id])
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  id            String    @id @default(cuid())
+  channel       String
+  recipient     String
+  message       String
+  status        String    @default("pending")
+  provider      String?
+  attempts      Int       @default(0)
+  maxAttempts   Int       @default(5)
+  lastError     String?
+  nextRetryAt   DateTime?
+  lastAttemptAt DateTime?
+  deliveredAt   DateTime?
+  createdAt     DateTime  @default(now())
+  projectId     String
+  eventId       String?
+  event         Event?    @relation(fields: [eventId], references: [id])
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextRetryAt])
+  @@index([projectId, createdAt])
 }
 
 model Webhook {
@@ -185,4 +195,38 @@ model WebhookDelivery {
 
   webhookId String
   webhook   Webhook @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+}
+
+model Workflow {
+  id           String              @id @default(cuid())
+  name         String
+  description  String?
+  status       String              @default("active") // "active" | "draft" | "paused"
+  triggerEvent String?             // e.g. "order.created"
+  graph        Json                // { nodes: Node[], edges: Edge[] }
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  projectId  String
+  project    Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  executions WorkflowExecution[]
+
+  @@index([projectId])
+  @@index([triggerEvent])
+}
+
+model WorkflowExecution {
+  id          String    @id @default(cuid())
+  status      String    @default("pending") // "pending" | "running" | "completed" | "failed"
+  triggerData Json?     // data passed to trigger
+  stepResults Json?     // step status and outputs
+  error       String?
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  workflowId String
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workflowId])
+  @@index([status])
 }

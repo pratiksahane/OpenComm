@@ -44,6 +44,34 @@ async function dispatchOtpWebhookSafely(
 }
 
 export async function otpRoutes(app: FastifyInstance) {
+  app.get(
+    "/v1/otp/count",
+    { preHandler: authenticateApiKey },
+    async (request, reply) => {
+      try {
+        if (!request.project) {
+          return reply.status(401).send({
+            error: "Project not found",
+          });
+        }
+
+        const count = await prisma.otp.count({
+          where: {
+            projectId: request.project.id,
+          },
+        });
+
+        return reply.send({ count });
+      } catch (error) {
+        app.log.error({ err: error }, "Failed to fetch OTP count");
+
+        return reply.status(500).send({
+          error: "Failed to fetch OTP count",
+        });
+      }
+    }
+  );
+
   // =========================================================
   // SEND OTP
   // POST /v1/otp/send
